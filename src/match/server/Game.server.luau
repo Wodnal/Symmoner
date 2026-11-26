@@ -37,6 +37,28 @@ local function promptOn(part, action, object)
 	prompt.Parent = part
 	return prompt
 end
+local function playSound(position, asset, pitch, volume)
+	local speaker = Instance.new("Part")
+	speaker.Name = "Sfx"
+	speaker.Anchored = true
+	speaker.CanCollide = false
+	speaker.CanTouch = false
+	speaker.Transparency = 1
+	speaker.Size = Vector3.new(0.2, 0.2, 0.2)
+	speaker.CFrame = CFrame.new(position)
+	speaker.Parent = Workspace
+	local sound = Instance.new("Sound")
+	sound.SoundId = asset
+	sound.PlaybackSpeed = pitch or 1
+	sound.Volume = volume or 0.55
+	sound.RollOffMaxDistance = 90
+	sound.RollOffMode = Enum.RollOffMode.InverseTapered
+	sound.Parent = speaker
+	sound:Play()
+	task.delay(4, function()
+		speaker:Destroy()
+	end)
+end
 local function addDieFaces(part, numbers, color)
 	local order = {Enum.NormalId.Front, Enum.NormalId.Back, Enum.NormalId.Left, Enum.NormalId.Right, Enum.NormalId.Top, Enum.NormalId.Bottom}
 	for index, faceId in order do
@@ -77,12 +99,36 @@ local cooldowns = {}
 local progress = 0
 local random = Random.new()
 local names = {"Heal", "Teleport", "AntiGravity", "Hazard"}
+local SLOT_COUNT = 3
 local clearHeldDieVisual
+local function slotValue(player, index)
+	local folder = inventories[player]
+	local slot = folder and folder:FindFirstChild("Slot" .. index)
+	return slot and slot.Value or ""
+end
+local function setSlotValue(player, index, value)
+	local folder = inventories[player]
+	local slot = folder and folder:FindFirstChild("Slot" .. index)
+	if slot then slot.Value = value end
+end
+local function firstFreeSlot(player)
+	for index = 1, SLOT_COUNT do
+		if slotValue(player, index) == "" then return index end
+	end
+	return nil
+end
+local function slotOf(player, item)
+	for index = 1, SLOT_COUNT do
+		if slotValue(player, index) == item then return index end
+	end
+	return nil
+end
 local returnHeldDie
 returnHeldDie = function(player)
 	local name = player:GetAttribute("HeldItem")
 	if type(name) ~= "string" or name == "" then return end
 	player:SetAttribute("HeldItem", "")
+	player:SetAttribute("HeldSlot", 0)
 	if clearHeldDieVisual then clearHeldDieVisual(player) end
 end
 local function near(player, object)
@@ -91,39 +137,31 @@ local function near(player, object)
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	return root and humanoid and humanoid.Health > 0 and (root.Position - object.Position).Magnitude <= 12
 end
+local createIdolVisual
 local function updateIdolVisual(player)
-	local character = player.Character
-	if not character then return end
-	local old = character:FindFirstChild("CarriedIdolVisual")
-	if old then old:Destroy() end
 	local value = player:GetAttribute("CarriedIdol") or 0
-	local root = character:FindFirstChild("HumanoidRootPart")
-	if value <= 0 or not root then return end
-	local idol = Instance.new("Part")
-	idol.Name = "CarriedIdolVisual"
-	idol.Size = Vector3.new(1.2, 1.7, 1.2)
-	idol.Color = Color3.fromRGB(218, 164, 49)
-	idol.Material = Enum.Material.Metal
-	idol.Massless = true
-	idol.CanCollide = false
-	idol.CFrame = root.CFrame * CFrame.new(1.4, 0, -1.3)
-	idol.Parent = character
-	local weld = Instance.new("WeldConstraint")
-	weld.Part0 = root
-	weld.Part1 = idol
-	weld.Parent = idol
+	if createIdolVisual and value > 0 then
+		createIdolVisual(player, value)
+		return
+	end
+	local character = player.Character
+	local old = character and character:FindFirstChild("CarriedIdolVisual")
+	if old then old:Destroy() end
 end
 local clearHeldStageDie
 local function setupPlayer(player)
 	player:SetAttribute("CarriedIdol", 0)
 	player:SetAttribute("HoldingStageDie", false)
 	player:SetAttribute("HeldItem", "")
+	player:SetAttribute("HeldSlot", 0)
 	player:GetAttributeChangedSignal("CarriedIdol"):Connect(function() updateIdolVisual(player) end)
 	local function onCharacter(character)
 		local humanoid = character:WaitForChild("Humanoid")
 		humanoid.Died:Connect(function()
 			player:SetAttribute("CarriedIdol", 0)
 			player:SetAttribute("HoldingStageDie", false)
+			local idolSlot = slotOf(player, "Idol")
+			if idolSlot then setSlotValue(player, idolSlot, "") end
 			returnHeldDie(player)
 			if clearHeldStageDie then clearHeldStageDie(player) end
 		end)
@@ -135,14 +173,14 @@ local function setupPlayer(player)
 	folder.Name = "DiceInventory"
 	folder.Parent = player
 	inventories[player] = folder
-	for _, name in names do
-		local count = Instance.new("IntValue")
-		count.Name = name
-		count.Parent = folder
+	for index = 1, SLOT_COUNT do
+		local slot = Instance.new("StringValue")
+		slot.Name = "Slot" .. index
+		slot.Value = ""
+		slot.Parent = folder
 	end
-	folder.Heal.Value = 2
-	folder.Teleport.Value = 1
-	folder.AntiGravity.Value = 1
+	folder.Slot1.Value = "Heal"
+	folder.Slot2.Value = "Teleport"
 end
 Players.PlayerAdded:Connect(setupPlayer)
 for _, player in Players:GetPlayers() do
@@ -203,6 +241,7 @@ end
 local function addIdolPoints(value, who)
 	points += value
 	totalPoints += value
+	playSound(board.Position, "rbxasset://sounds/electronicpingshort.wav", 0.6, 0.9)
 	if points >= TARGET_POINTS then
 		phase = "READY"
 		message.Value = "Следующий кубик готов! Все игроки должны вернуться к доске."
@@ -215,6 +254,7 @@ local function flyIdolToBoard(player, value)
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	local start = root and (root.CFrame * CFrame.new(1.3, 0.6, -1.1)).Position or (board.Position + Vector3.new(0, 6, 0))
+	playSound(start, "rbxasset://sounds/switch3.wav", 0.6, 0.55)
 	local finish = board.Position + Vector3.new(0, 3.6, 0)
 	local idol = Instance.new("Part")
 	idol.Name = "FlyingIdol"
@@ -354,6 +394,7 @@ createStageDie = function()
 		if phase == "READY" and near(player, board) and not player:GetAttribute("HoldingStageDie") then
 			player:SetAttribute("HoldingStageDie", true)
 			createHeldStageDie(player)
+			playSound(stageDie.Position, "rbxasset://sounds/switch.wav", 1.2, 0.5)
 			stagePrompt.Enabled = false
 			stageDie.Transparency = 1
 			stageDie.CanCollide = false
@@ -375,11 +416,7 @@ createStageDie = function()
 		end
 	end)
 end
-local function addPrompt(part, action, object)
-	local prompt = promptOn(part, action, object)
-	return prompt
-end
-local function createIdolVisual(player, value)
+createIdolVisual = function(player, value)
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if not character or not root then return end
@@ -408,6 +445,27 @@ local function clearIdolVisual(player)
 	local character = player.Character
 	local idol = character and character:FindFirstChild("CarriedIdolVisual")
 	if idol then idol:Destroy() end
+end
+local function clearIdolSlot(player)
+	local index = slotOf(player, "Idol")
+	if index then setSlotValue(player, index, "") end
+	player:SetAttribute("HeldItem", "")
+	player:SetAttribute("HeldSlot", 0)
+end
+local function pickUpIdol(player, value)
+	if (player:GetAttribute("CarriedIdol") or 0) > 0 then return false end
+	local index = firstFreeSlot(player)
+	if not index then
+		message.Value = "Все три слота заняты. Освободите слот для идола."
+		return false
+	end
+	setSlotValue(player, index, "Idol")
+	returnHeldDie(player)
+	player:SetAttribute("CarriedIdol", value)
+	player:SetAttribute("HeldItem", "Idol")
+	player:SetAttribute("HeldSlot", index)
+	createIdolVisual(player, value)
+	return true
 end
 local performRoll
 throwStage.OnServerEvent:Connect(function(player, direction, power)
@@ -456,6 +514,9 @@ performRoll = function(player, forced)
 	if not forced and not near(player, board) then return end
 	phase = "TRANSITION"
 	boardPrompt.Enabled = false
+	local thrower = player.Character
+	local throwerRoot = thrower and thrower:FindFirstChild("HumanoidRootPart")
+	playSound(throwerRoot and throwerRoot.Position or board.Position, "rbxasset://sounds/switch3.wav", 0.9, 0.55)
 	local casualties = 0
 	if stage > 0 then
 		for _, participant in Players:GetPlayers() do
@@ -463,6 +524,7 @@ performRoll = function(player, forced)
 			local root = character and character:FindFirstChild("HumanoidRootPart")
 			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 			if root and humanoid and humanoid.Health > 0 and not insideSafeZone(root) then
+				playSound(root.Position, "rbxasset://sounds/uuhhh.mp3", 0.85, 0.75)
 				humanoid.Health = 0
 				casualties += 1
 			end
@@ -486,6 +548,10 @@ performRoll = function(player, forced)
 		local target = CFrame.new(stageDie.Position) * up[roll]
 		TweenService:Create(stageDie, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {CFrame = target}):Play()
 		stageDie.Color = Color3.fromRGB(210, 140, 48)
+		playSound(board.Position, "rbxasset://sounds/clickfast.wav", 0.7, 0.6)
+		task.delay(0.5, function()
+			playSound(board.Position, "rbxasset://sounds/electronicpingshort.wav", 0.55, 0.7)
+		end)
 	end
 	stage += 1
 	progress = math.min(BOARD_END, progress + roll)
@@ -520,6 +586,7 @@ task.spawn(function()
 				local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 				if phase == "EXPLORE" and root and humanoid and humanoid.Health > 0 and (root.Position - board.Position).Magnitude <= 10 then
 					participant:SetAttribute("CarriedIdol", 0)
+					clearIdolSlot(participant)
 					flyIdolToBoard(participant, value)
 				end
 			end
@@ -557,50 +624,59 @@ for index = 1, 4 do
 			message.Value = "Сначала отнесите найденного идола к доске."
 			return
 		end
+		local free = firstFreeSlot(player)
+		if not free then
+			message.Value = "Все три слота заняты. Используйте или бросьте предмет."
+			return
+		end
 		search.available = false
 		prompt.Enabled = false
 		task.delay(45, function()
 			search.available = true
 			prompt.Enabled = true
 		end)
-		local total = 0
-		for _, die in inventory:GetChildren() do total += die.Value end
-		if random:NextInteger(1, 4) == 1 and total < 3 then
-			local die = inventory:FindFirstChild(names[random:NextInteger(1, #names)])
-			die.Value += 1
-			message.Value = player.DisplayName .. " находит кубик: " .. die.Name
+		playSound(container.Position, "rbxasset://sounds/switch.wav", 0.8, 0.5)
+		if random:NextInteger(1, 4) == 1 then
+			local dieName = names[random:NextInteger(1, #names)]
+			setSlotValue(player, free, dieName)
+			message.Value = player.DisplayName .. " находит кубик: " .. dieName .. "."
+			playSound(container.Position, "rbxasset://sounds/electronicpingshort.wav", 1.35, 0.55)
 			return
 		end
 		local values = {100, 150, 200}
 		local value = values[random:NextInteger(1, #values)]
-		player:SetAttribute("CarriedIdol", value)
-		createIdolVisual(player, value)
-		message.Value = player.DisplayName .. " нашёл идола на " .. value .. " очков. Верните его к доске."
+		if pickUpIdol(player, value) then
+			message.Value = player.DisplayName .. " нашёл идола на " .. value .. " очков. Он занимает слот, отнесите его к доске."
+			playSound(container.Position, "rbxasset://sounds/electronicpingshort.wav", 0.75, 0.8)
+		end
 	end)
 end
 
-takeItem.OnServerEvent:Connect(function(player, name)
-	if typeof(name) ~= "string" or not table.find(names, name) then return end
+takeItem.OnServerEvent:Connect(function(player, index)
+	index = tonumber(index)
+	if not index or index % 1 ~= 0 or index < 1 or index > SLOT_COUNT then return end
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	if not humanoid or humanoid.Health <= 0 then return end
+	local value = slotValue(player, index)
+	if value == "" then return end
+	if value == "Idol" then return end
 	if (player:GetAttribute("CarriedIdol") or 0) > 0 then
-		message.Value = "Идол занимает руки. Донесите его к доске или бросьте на G."
+		message.Value = "Идол в руках. Бросьте его на G, чтобы освободить руки."
 		return
 	end
-	local inventory = inventories[player]
-	local count = inventory and inventory:FindFirstChild(name)
-	if not count then return end
-	if player:GetAttribute("HeldItem") == name then
+	local heldSlot = player:GetAttribute("HeldSlot") or 0
+	if heldSlot == index and player:GetAttribute("HeldItem") == value then
 		returnHeldDie(player)
-		message.Value = "Кубик убран в инвентарь."
+		message.Value = "Предмет убран в слот."
 		return
 	end
-	if count.Value < 1 then return end
 	returnHeldDie(player)
-	player:SetAttribute("HeldItem", name)
-	createHeldDieVisual(player, name)
-	message.Value = player.DisplayName .. " берёт кубик " .. name .. ". Удерживайте ЛКМ, чтобы бросить."
+	player:SetAttribute("HeldSlot", index)
+	player:SetAttribute("HeldItem", value)
+	createHeldDieVisual(player, value)
+	local label = if value == "Heal" then "лечение" elseif value == "Teleport" then "телепорт" elseif value == "AntiGravity" then "левитацию" else "опасность"
+	message.Value = player.DisplayName .. " берёт кубик: " .. label .. ". Удерживайте ЛКМ для броска."
 end)
 
 local function applyDieEffect(player, name, position, character, root, humanoid)
@@ -642,11 +718,14 @@ local function throwMagicDie(player, name, direction, power)
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	if not root or not humanoid or humanoid.Health <= 0 then return end
-	local inventory = inventories[player]
-	local count = inventory and inventory:FindFirstChild(name)
-	if not count or count.Value < 1 then return end
-	count.Value -= 1
+	local slotIndex = player:GetAttribute("HeldSlot") or 0
+	if slotValue(player, slotIndex) ~= name then
+		slotIndex = slotOf(player, name) or 0
+	end
+	if slotIndex == 0 then return end
+	setSlotValue(player, slotIndex, "")
 	player:SetAttribute("HeldItem", "")
+	player:SetAttribute("HeldSlot", 0)
 	clearHeldDieVisual(player)
 	local projectile = Instance.new("Part")
 	projectile.Name = "ThrownDie"
@@ -676,47 +755,93 @@ local function throwMagicDie(player, name, direction, power)
 	end)
 end
 
+local function bankIdol(idol, value)
+	local finish = board.Position + Vector3.new(0, 3.6, 0)
+	local start = idol.Position
+	task.spawn(function()
+		local duration = 0.6
+		local elapsed = 0
+		while elapsed < duration and idol.Parent do
+			elapsed += task.wait()
+			local a = math.clamp(elapsed / duration, 0, 1)
+			local position = start:Lerp(finish, a) + Vector3.new(0, math.sin(a * math.pi) * 3, 0)
+			idol.CFrame = CFrame.new(position) * CFrame.Angles(0, a * 10, 0)
+		end
+		if idol.Parent then
+			idol:Destroy()
+			playSound(board.Position, "rbxasset://sounds/electronicpingshort.wav", 0.7, 0.85)
+			addIdolPoints(value, nil)
+		end
+	end)
+end
+
 local function throwIdol(player, value, direction, power)
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if not root then return end
 	player:SetAttribute("CarriedIdol", 0)
 	clearIdolVisual(player)
+	clearIdolSlot(player)
+	local flat = Vector3.new(direction.X, 0, direction.Z)
+	if flat.Magnitude < 0.05 then flat = root.CFrame.LookVector end
+	flat = flat.Unit
+	local origin = root.Position + Vector3.new(0, 1.6, 0)
+	local distance = math.clamp(8 + math.clamp(power, 18, 55) * 0.22, 10, 20)
+	local rayParams = RaycastParams.new()
+	rayParams.FilterType = Enum.RaycastFilterType.Exclude
+	rayParams.FilterDescendantsInstances = {character}
+	local hit = Workspace:Raycast(origin, flat * distance + Vector3.new(0, -16, 0), rayParams)
+	local ground = hit and hit.Position or (origin + flat * distance + Vector3.new(0, -8, 0))
 	local idol = Instance.new("Part")
 	idol.Name = "IdolPickup"
 	idol.Shape = Enum.PartType.Ball
 	idol.Size = Vector3.new(1.5, 2.1, 1.5)
 	idol.Color = value >= 200 and Color3.fromRGB(178, 78, 255) or Color3.fromRGB(255, 186, 52)
 	idol.Material = Enum.Material.Neon
-	idol.CFrame = root.CFrame * CFrame.new(0, 1, -2)
+	idol.Anchored = true
+	idol.CanCollide = false
+	idol.CanTouch = false
+	local startCFrame = root.CFrame * CFrame.new(1.1, 0.3, -1.2)
+	local finishCFrame = CFrame.new(ground + Vector3.new(0, 1.05, 0)) * CFrame.Angles(0, math.atan2(-flat.X, -flat.Z), 0)
+	idol.CFrame = startCFrame
 	idol.Parent = Workspace
-	idol:SetNetworkOwner(nil)
-	idol.AssemblyLinearVelocity = direction * math.clamp(power, 18, 45) + Vector3.new(0, 14, 0)
-	idol.AssemblyAngularVelocity = Vector3.new(random:NextNumber(-6, 6), random:NextNumber(-6, 6), random:NextNumber(-6, 6))
 	local light = Instance.new("PointLight")
 	light.Color = idol.Color
 	light.Brightness = 1.8
 	light.Range = 12
 	light.Parent = idol
-	local prompt = promptOn(idol, "Поднять", "Идол на " .. value .. " очков")
-	prompt.Triggered:Connect(function(picker)
+	playSound(root.Position, "rbxasset://sounds/switch3.wav", 0.75, 0.5)
+	message.Value = player.DisplayName .. " ставит идола на " .. value .. " очков на землю."
+	task.spawn(function()
+		local duration = 0.42
+		local elapsed = 0
+		while elapsed < duration and idol.Parent do
+			elapsed += task.wait()
+			local a = math.clamp(elapsed / duration, 0, 1)
+			local position = startCFrame.Position:Lerp(finishCFrame.Position, a) + Vector3.new(0, math.sin(a * math.pi) * 2.2, 0)
+			idol.CFrame = CFrame.new(position) * CFrame.Angles(0, math.atan2(-flat.X, -flat.Z) + (1 - a) * math.rad(80), math.sin(a * math.pi) * 0.4)
+		end
 		if not idol.Parent then return end
-		if (picker:GetAttribute("CarriedIdol") or 0) > 0 then return end
-		if (picker:GetAttribute("HeldItem") or "") ~= "" then
-			message.Value = "Сначала уберите кубик из рук."
-			return
+		idol.CFrame = finishCFrame
+		playSound(ground, "rbxasset://sounds/impact_water.mp3", 0.85, 0.55)
+		local prompt = promptOn(idol, "Поднять", "Идол на " .. value .. " очков")
+		local banking = false
+		prompt.Triggered:Connect(function(picker)
+			if banking or not idol.Parent then return end
+			local amount = picker:GetAttribute("CarriedIdol") or 0
+			if amount > 0 then return end
+			if pickUpIdol(picker, value) then
+				idol:Destroy()
+				playSound(ground, "rbxasset://sounds/switch.wav", 1.1, 0.55)
+				message.Value = picker.DisplayName .. " поднимает идола на " .. value .. " очков."
+			end
+		end)
+		if phase == "EXPLORE" and (idol.Position - board.Position).Magnitude <= 9 then
+			banking = true
+			prompt.Enabled = false
+			bankIdol(idol, value)
 		end
-		idol:Destroy()
-		picker:SetAttribute("CarriedIdol", value)
-		message.Value = picker.DisplayName .. " поднимает идола на " .. value .. " очков."
 	end)
-	task.delay(1.4, function()
-		if idol.Parent and phase == "EXPLORE" and (idol.Position - board.Position).Magnitude <= 9 then
-			idol:Destroy()
-			addIdolPoints(value, nil)
-		end
-	end)
-	message.Value = player.DisplayName .. " бросает идола на " .. value .. " очков."
 end
 
 throwItem.OnServerEvent:Connect(function(player, kind, direction, power)

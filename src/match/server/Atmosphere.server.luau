@@ -54,3 +54,36 @@ dust.Speed = NumberRange.new(0.1, 0.4)
 dust.SpreadAngle = Vector2.new(180, 180)
 dust.Size = NumberSequence.new(0.06)
 dust.Parent = room:WaitForChild("Chandelier")
+
+local ambience = Instance.new("Part")
+ambience.Name = "AmbienceSpeaker"
+ambience.Anchored = true
+ambience.CanCollide = false
+ambience.CanTouch = false
+ambience.Transparency = 1
+ambience.Size = Vector3.new(0.2, 0.2, 0.2)
+ambience.CFrame = board.CFrame
+ambience.Parent = room
+local drone = Instance.new("Sound")
+drone.Name = "CursedDrone"
+drone.SoundId = "rbxasset://sounds/bass.wav"
+drone.Looped = true
+drone.Volume = 0.22
+drone.PlaybackSpeed = 0.32
+drone.RollOffMode = Enum.RollOffMode.InverseTapered
+drone.RollOffMaxDistance = 220
+drone.RollOffMinDistance = 12
+drone.Parent = ambience
+drone:Play()
+
+local whisper = Instance.new("Sound")
+whisper.Name = "BoardPulse"
+whisper.SoundId = "rbxasset://sounds/impact_water.mp3"
+whisper.Looped = true
+whisper.Volume = 0.12
+whisper.PlaybackSpeed = 0.28
+whisper.RollOffMode = Enum.RollOffMode.InverseTapered
+whisper.RollOffMaxDistance = 60
+whisper.RollOffMinDistance = 8
+whisper.Parent = ambience
+whisper:Play()

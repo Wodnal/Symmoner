@@ -1,10 +1,33 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local SoundService = game:GetService("SoundService")
 
 local player = Players.LocalPlayer
 local remotes = ReplicatedStorage:WaitForChild("LobbyQueue")
 local request = remotes:WaitForChild("Request")
 local update = remotes:WaitForChild("Update")
+
+local function playLocal(asset, volume, pitch)
+	local sound = Instance.new("Sound")
+	sound.SoundId = asset
+	sound.Volume = volume or 0.4
+	sound.PlaybackSpeed = pitch or 1
+	sound.Parent = SoundService
+	SoundService:PlayLocalSound(sound)
+	task.delay(5, function()
+		if sound.Parent then sound:Destroy() end
+	end)
+	return sound
+end
+
+local ambience = Instance.new("Sound")
+ambience.Name = "LobbyAmbience"
+ambience.SoundId = "rbxasset://sounds/bass.wav"
+ambience.Looped = true
+ambience.Volume = 0.18
+ambience.PlaybackSpeed = 0.28
+ambience.Parent = SoundService
+ambience:Play()
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "LobbyQueueUI"
@@ -43,7 +66,10 @@ local function button(text, position, size, parent, callback)
 	item.TextSize = 14
 	item.Text = text
 	item.Parent = parent
-	item.Activated:Connect(callback)
+	item.Activated:Connect(function()
+		playLocal("rbxasset://sounds/clickfast.wav", 0.35, 1.05)
+		callback()
+	end)
 	return item
 end
 
@@ -65,9 +91,13 @@ local layout = Instance.new("UIListLayout")
 layout.Padding = UDim.new(0, 6)
 layout.Parent = list
 
+local lastCountdown = nil
 update.OnClientEvent:Connect(function(kind, data)
 	if kind == "notice" then
 		message.Text = data
+		if string.find(string.lower(data), "teleport") then
+			playLocal("rbxasset://sounds/electronicpingshort.wav", 0.5, 0.8)
+		end
 	elseif kind == "state" then
 		for _, child in ipairs(list:GetChildren()) do
 			if child:IsA("Frame") then child:Destroy() end
@@ -78,6 +108,10 @@ update.OnClientEvent:Connect(function(kind, data)
 			row.BackgroundColor3 = Color3.fromRGB(43, 46, 63)
 			row.Parent = list
 			local status = room.status == "countdown" and ("Starting in " .. tostring(room.remaining)) or room.status
+			if room.status == "countdown" and room.remaining ~= lastCountdown then
+				lastCountdown = room.remaining
+				playLocal("rbxasset://sounds/electronicpingshort.wav", 0.35, 1.4)
+			end
 			label("#" .. room.id .. "  Host: " .. room.host .. "  " .. room.count .. "/" .. room.capacity .. "  " .. status,
 				UDim2.fromOffset(6, 3), UDim2.new(1, -12, 0, 24), row)
 			label(table.concat(room.members, ", "), UDim2.fromOffset(6, 27), UDim2.new(1, -90, 0, 68), row)
